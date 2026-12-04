@@ -24,6 +24,7 @@ export function compareSnapshotSettings(input: {
   finalSettingsError?: unknown;
   sourceRemoved?: boolean;
   sourceChangeTimes?: string[];
+  serverDisconnected?: boolean;
 }): {
   status: SnapshotConsistencyStatus;
   settingsComparison: SettingsComparisonResult;
@@ -32,6 +33,7 @@ export function compareSnapshotSettings(input: {
   const warnings: string[] = [];
   if (input.sourceRemoved) warnings.push("Source was removed during acquisition");
   if ((input.sourceChangeTimes?.length ?? 0) > 0) warnings.push("Source changed during acquisition");
+  if (input.serverDisconnected) warnings.push("Server disconnected during acquisition");
   if (input.finalSettingsError) {
     warnings.push(`Final settings retrieval failed: ${String(input.finalSettingsError)}`);
   }
@@ -40,7 +42,7 @@ export function compareSnapshotSettings(input: {
   }
   if (!input.finalSettings) {
     return {
-      status: input.finalSettingsError ? "incomplete" : "unknown",
+      status: input.finalSettingsError || input.serverDisconnected ? "incomplete" : "unknown",
       settingsComparison: input.finalSettingsError ? "error" : "missing",
       warnings
     };
@@ -49,7 +51,7 @@ export function compareSnapshotSettings(input: {
     warnings.push("Relevant source settings changed during measurement retrieval");
     return { status: "potentially_inconsistent", settingsComparison: "change", warnings };
   }
-  if (input.sourceRemoved || (input.sourceChangeTimes?.length ?? 0) > 0) {
+  if (input.sourceRemoved || input.serverDisconnected || (input.sourceChangeTimes?.length ?? 0) > 0) {
     return { status: "potentially_inconsistent", settingsComparison: "match", warnings };
   }
   return {

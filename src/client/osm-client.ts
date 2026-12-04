@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { UdpDiscovery } from "../transport/udp-discovery.js";
+import { UdpDiscovery, type OsmNotification } from "../transport/udp-discovery.js";
 import { TcpClient } from "../transport/tcp-client.js";
 import { ServerRegistry, type DiscoveredServer } from "./server-registry.js";
 import { SourceRegistry } from "./source-registry.js";
@@ -19,6 +19,8 @@ export interface OsmClientOptions {
   udpPort?: number;
   requestTimeoutMs?: number;
   snapshotDirectory?: string;
+  serverExpirationMs?: number;
+  discovery?: Pick<UdpDiscovery, "onNotification" | "start" | "stop">;
   tcpClient?: TcpClient;
   now?: () => Date;
 }
@@ -33,20 +35,25 @@ export interface MeasurementSnapshotOptions {
 export class OsmClient {
   readonly servers = new ServerRegistry();
   readonly sources = new SourceRegistry();
-  private readonly discovery: UdpDiscovery;
+  private readonly discovery: Pick<UdpDiscovery, "onNotification" | "start" | "stop">;
   private readonly tcp: TcpClient;
   private readonly levelListeners = new Set<(event: unknown) => void>();
   private readonly staleThresholdMs: number;
+  private readonly serverExpirationMs: number;
   private readonly liveMode: boolean;
   private readonly approved = new Map<string, { ip: string; tcpPort: number }>();
+  private expirationTimer?: NodeJS.Timeout;
+  private unsubscribeDiscovery?: () => void;
 
   constructor(private readonly options: OsmClientOptions = {}) {
     this.liveMode = options.liveMode === true;
     this.staleThresholdMs = options.staleThresholdMs ?? 5_000;
-    this.discovery = new UdpDiscovery({
-      port: options.udpPort,
-      interfaceAddress: options.udpInterfaceAddress,
-      now: options.now
+    this.serverExpirationMs = options.serverExpirationMs ?? 5_000;
+    if (!Number.isFinite(this.serverExpirationMs) || this.serverExpirationMs <= 0) {
+      throw new RangeError("Server expiration threshold must be a positive finite duration");
+    }
+    this.discovery = options.discovery ?? new UdpDiscovery({
+      port: options.udpPort, interfaceAddress: options.udpInterfaceAddress, now: options.now
     });
     for (const endpoint of options.approvedEndpoints ?? []) {
       this.approved.set(`${endpoint.ip}:${endpoint.tcpPort}`, endpoint);
@@ -56,77 +63,135 @@ export class OsmClient {
       approvedEndpoints: this.liveMode ? options.approvedEndpoints : undefined
     });
 
-    this.discovery.onNotification((notification) => {
-      if (notification.kind === "hello") {
-        const value = notification.value;
-        const server = this.servers.upsert({
-          serverUuid: value.uuid,
-          hostname: value.host,
-          ipAddress: notification.rinfo.address,
-          tcpPort: value.port,
-          applicationVersion: value.version,
-          receiptTime: notification.receiptTime,
-          sources: value.sources,
-          generator: value.generator,
-          senderAddress: notification.rinfo.address
-        });
-        for (const [sourceUuid, objectName] of server.sources) {
-          this.sources.upsert({
-            sourceUuid, serverUuid: server.serverUuid, objectName,
-            lastNotificationTime: notification.receiptTime, stored: objectName === "Stored"
-          });
-        }
-      } else {
-        const value = notification.value;
-        if (value.source) {
-          const source = this.sources.get(value.source);
-          if (source) {
-            source.lastNotificationTime = notification.receiptTime;
-            if (value.message === "readyRead") source.lastReadyReadTime = notification.receiptTime;
-            if (value.message === "changed") {
-              source.changeTimes = [...(source.changeTimes ?? []), notification.receiptTime];
-            }
-            if (value.message === "removed") {
-              source.removed = true;
-              source.lastNotificationTime = notification.receiptTime;
-              this.sources.remove(value.source);
-            }
-            if (value.message === "added") {
-              source.removed = false;
-              source.lastNotificationTime = notification.receiptTime;
-              if (value.objectName) source.objectName = value.objectName;
-            }
-          }
-        }
-        if (value.message === "levels") {
-          const parsed = parseLevelNotification({
-            data: value.data,
-            sourceUuid: value.source,
-            serverUuid: value.uuid,
-            localReceiptTimestamp: notification.receiptTime
-          });
-          for (const listener of this.levelListeners) listener(parsed);
-        }
-      }
+    this.attachDiscovery();
+  }
+
+  private attachDiscovery(): void {
+    this.unsubscribeDiscovery ??= this.discovery.onNotification((notification) => {
+      this.handleDiscoveryNotification(notification);
     });
   }
 
+  private handleDiscoveryNotification(notification: OsmNotification): void {
+    if (notification.kind === "hello") {
+      const value = notification.value;
+      const server = this.servers.upsert({
+        serverUuid: value.uuid,
+        hostname: value.host,
+        ipAddress: notification.rinfo.address,
+        tcpPort: value.port,
+        applicationVersion: value.version,
+        receiptTime: notification.receiptTime,
+        sources: value.sources,
+        generator: value.generator,
+        senderAddress: notification.rinfo.address
+      });
+      if (server.ipAddress !== notification.rinfo.address || server.tcpPort !== value.port) return;
+      if (value.sources !== undefined) {
+        const sourceIds = new Set(value.sources.map((source) => source.uuid));
+        for (const source of this.sources.list(server.serverUuid)) {
+          if (!sourceIds.has(source.sourceUuid)) this.sources.remove(source.sourceUuid, server.serverUuid);
+        }
+        for (const { uuid: sourceUuid, objectName } of value.sources) {
+          const previous = this.sources.get(sourceUuid, server.serverUuid);
+          this.sources.upsert({
+            ...previous,
+            sourceUuid,
+            serverUuid: server.serverUuid,
+            objectName,
+            lastNotificationTime: notification.receiptTime,
+            stored: objectName === "Stored",
+            metadataStatus: "complete"
+          });
+        }
+      }
+      return;
+    }
+
+    const value = notification.value;
+    if (!value.uuid) return;
+    const server = this.servers.get(value.uuid);
+    if (!server || server.connectionStatus === "disconnected" ||
+        server.ipAddress !== notification.rinfo.address) return;
+
+    let source = value.source ? this.sources.get(value.source, server.serverUuid) : undefined;
+    if (value.message === "added" && value.source && value.objectName) {
+      const data = value.data && typeof value.data === "object" && !Array.isArray(value.data)
+        ? value.data as Record<string, unknown>
+        : {};
+      const groupUuid = typeof data.group === "string" ? data.group : undefined;
+      source = this.sources.upsert({
+        ...source,
+        sourceUuid: value.source,
+        serverUuid: server.serverUuid,
+        objectName: value.objectName,
+        lastNotificationTime: notification.receiptTime,
+        stored: source?.stored ?? value.objectName === "Stored",
+        metadataStatus: source?.metadataStatus ?? "provisional",
+        groupUuid: groupUuid ?? source?.groupUuid,
+        removed: undefined
+      });
+      server.sources.set(value.source, value.objectName);
+    } else if (source && value.source) {
+      source.lastNotificationTime = notification.receiptTime;
+      if (value.message === "readyRead") source.lastReadyReadTime = notification.receiptTime;
+      if (value.message === "changed") {
+        source.changeTimes = [...(source.changeTimes ?? []), notification.receiptTime];
+      }
+      if (value.message === "removed") {
+        source.removed = true;
+        this.sources.remove(value.source, server.serverUuid);
+        server.sources.delete(value.source);
+        return;
+      }
+    }
+
+    if (value.message === "levels" && source) {
+      const parsed = parseLevelNotification({
+        data: value.data,
+        sourceUuid: value.source,
+        serverUuid: server.serverUuid,
+        localReceiptTimestamp: notification.receiptTime
+      });
+      for (const listener of this.levelListeners) listener(parsed);
+    }
+  }
+
   async discover(): Promise<DiscoveredServer[]> {
+    this.attachDiscovery();
     await this.discovery.start();
+    if (!this.expirationTimer) {
+      this.expirationTimer = setInterval(() => {
+        const now = this.options.now?.() ?? new Date();
+        const staleBefore = new Date(now.getTime() - this.serverExpirationMs).toISOString();
+        this.servers.expire(staleBefore);
+      }, 1_000);
+      this.expirationTimer.unref();
+    }
     return this.servers.list();
   }
 
-  async stopDiscovery(): Promise<void> { await this.discovery.stop(); }
+  async stopDiscovery(): Promise<void> {
+    if (this.expirationTimer) clearInterval(this.expirationTimer);
+    this.expirationTimer = undefined;
+    this.unsubscribeDiscovery?.();
+    this.unsubscribeDiscovery = undefined;
+    await this.discovery.stop();
+  }
 
   onLevels(listener: (event: unknown) => void): () => void {
     this.levelListeners.add(listener);
     return () => this.levelListeners.delete(listener);
   }
 
-  listSources(serverUuid?: string) { return this.sources.list(serverUuid); }
+  listSources(serverUuid?: string) {
+    return this.sources.list(serverUuid).filter((source) =>
+      this.servers.get(source.serverUuid)?.connectionStatus !== "disconnected");
+  }
 
   private assertLiveEndpoint(server: DiscoveredServer): { ip: string; tcpPort: number } {
     if (!this.liveMode) throw new Error("Live mode is disabled; use the mock server or explicit live mode");
+    if (server.connectionStatus === "disconnected") throw new Error("Server is disconnected");
     const endpoint = { ip: server.ipAddress, tcpPort: server.tcpPort };
     if (!this.approved.has(`${endpoint.ip}:${endpoint.tcpPort}`)) {
       throw new Error(`Endpoint ${endpoint.ip}:${endpoint.tcpPort} is not approved`);
@@ -136,8 +201,8 @@ export class OsmClient {
 
   async getSourceSettings(serverUuid: string, sourceUuid: string): Promise<Record<string, unknown>> {
     const server = this.servers.get(serverUuid);
-    if (!server) throw new Error("Unknown or expired server UUID");
-    const source = this.sources.get(sourceUuid);
+    if (!server || server.connectionStatus === "disconnected") throw new Error("Unknown or expired server UUID");
+    const source = this.sources.get(sourceUuid, serverUuid);
     if (!source) throw new Error("Unknown source UUID");
     const endpoint = this.assertLiveEndpoint(server);
     const request = createReadOnlyRequest(server.applicationVersion, "requestChanged", sourceUuid, source.objectName);
@@ -156,8 +221,8 @@ export class OsmClient {
     rawResponse: Record<string, unknown>;
   }> {
     const server = this.servers.get(serverUuid);
-    if (!server) throw new Error("Unknown or expired server UUID");
-    const source = this.sources.get(sourceUuid);
+    if (!server || server.connectionStatus === "disconnected") throw new Error("Unknown or expired server UUID");
+    const source = this.sources.get(sourceUuid, serverUuid);
     if (!source) throw new Error("Unknown source UUID");
     const endpoint = this.assertLiveEndpoint(server);
     const request = createReadOnlyRequest(server.applicationVersion, "requestData", sourceUuid, source.objectName);
@@ -183,7 +248,7 @@ export class OsmClient {
     options: MeasurementSnapshotOptions = {}
   ): Promise<{ snapshot: MeasurementSnapshot; path?: string }> {
     const server = this.servers.get(serverUuid);
-    const source = this.sources.get(sourceUuid);
+    const source = this.sources.get(sourceUuid, serverUuid);
     if (!server || !source) throw new Error("Unknown server or source");
     const now = () => (this.options.now?.() ?? new Date()).toISOString();
     source.changeTimes = [];
@@ -220,7 +285,8 @@ export class OsmClient {
       finalSettings,
       finalSettingsError,
       sourceRemoved: source.removed,
-      sourceChangeTimes: source.changeTimes
+      sourceChangeTimes: source.changeTimes,
+      serverDisconnected: server.connectionStatus === "disconnected"
     });
     const consistency = consistencyResult.status;
     const settingsComparison = consistencyResult.settingsComparison;
@@ -232,6 +298,7 @@ export class OsmClient {
       captureTimeUnknown: true,
       active: typeof settings.active === "boolean" ? settings.active : undefined,
       stored: source.stored,
+      disconnected: server.connectionStatus === "disconnected",
       staleThresholdMs: this.staleThresholdMs
     });
     const snapshot: MeasurementSnapshot = {

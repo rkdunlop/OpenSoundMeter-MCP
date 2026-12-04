@@ -19,6 +19,7 @@ export class UdpDiscovery {
       multicastGroup?: string;
       interfaceAddress?: string;
       now?: () => Date;
+      socketFactory?: () => dgram.Socket;
     } = {}
   ) {}
 
@@ -31,18 +32,33 @@ export class UdpDiscovery {
     if (this.socket) return;
     const port = this.options.port ?? OSM_DEFAULT_PORT;
     const group = this.options.multicastGroup ?? OSM_MULTICAST_GROUP;
-    this.socket = dgram.createSocket({ type: "udp4", reuseAddr: true });
-    await new Promise<void>((resolve, reject) => {
-      this.socket!.once("error", reject);
-      this.socket!.bind(port, "0.0.0.0", () => {
-        this.socket!.setMulticastLoopback(false);
-        const iface = this.options.interfaceAddress ?? this.findInterfaceAddress();
-        if (iface) this.socket!.addMembership(group, iface);
-        this.socket!.removeAllListeners("error");
-        resolve();
+    const socket = this.options.socketFactory?.() ?? dgram.createSocket({ type: "udp4", reuseAddr: true });
+    this.socket = socket;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const onError = (error: Error) => {
+          socket.off("error", onError);
+          reject(error);
+        };
+        socket.once("error", onError);
+        socket.bind(port, "0.0.0.0", () => {
+          socket.off("error", onError);
+          try {
+            socket.setMulticastLoopback(false);
+            const iface = this.options.interfaceAddress ?? this.findInterfaceAddress();
+            if (iface) socket.addMembership(group, iface);
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        });
       });
-    });
-    this.socket.on("message", (data, rinfo) => this.handleDatagram(data, rinfo));
+    } catch (error) {
+      this.socket = undefined;
+      socket.close();
+      throw error;
+    }
+    socket.on("message", (data, rinfo) => this.handleDatagram(data, rinfo));
   }
 
   private findInterfaceAddress(): string | undefined {
@@ -81,7 +97,8 @@ export class UdpDiscovery {
 
   async stop(): Promise<void> {
     if (!this.socket) return;
-    await new Promise<void>((resolve) => this.socket!.close(() => resolve()));
+    const socket = this.socket;
     this.socket = undefined;
+    await new Promise<void>((resolve) => socket.close(() => resolve()));
   }
 }

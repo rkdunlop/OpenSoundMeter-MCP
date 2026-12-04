@@ -15,7 +15,7 @@ async function main(): Promise<void> {
   if (["help", "--help", "-h"].includes(command)) {
     print({
       usage: "npm run cli -- <mock|discover|sources|settings|measurement|levels|snapshot|health>",
-      note: "Commands default to loopback mock mode. Live mode requires --live and explicit --ip/--port."
+      note: "Commands default to loopback mock mode. Live mode requires --live and explicit --ip/--tcp-port."
     });
     return;
   }

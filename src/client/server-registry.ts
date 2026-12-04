@@ -35,36 +35,35 @@ export class ServerRegistry {
       this.servers.set(input.serverUuid, record);
     }
 
-    record.lastSeen = now;
-    record.hostname = input.hostname;
-    record.applicationVersion = input.applicationVersion;
-    record.compatibilityStatus = input.applicationVersion === "1.5.2" ? "compatible" : "unknown";
-    record.sources.clear();
-    for (const source of input.sources ?? []) record.sources.set(source.uuid, source.objectName);
-    record.generatorAvailable = Boolean(input.generator && input.generator !== "disable");
-
     const endpointKey = `${input.ipAddress}:${input.tcpPort}`;
-    record.advertisedEndpoints.set(endpointKey, 1);
+    record.advertisedEndpoints.set(endpointKey, (record.advertisedEndpoints.get(endpointKey) ?? 0) + 1);
     record.conflictWarnings = record.advertisedEndpoints.size > 1
       ? ["Conflicting endpoint advertisements detected"] : [];
-    if (record.ipAddress !== input.ipAddress || record.tcpPort !== input.tcpPort) {
+    const conflictingEndpoint = record.ipAddress !== input.ipAddress || record.tcpPort !== input.tcpPort;
+    if (conflictingEndpoint) {
       record.conflictWarnings.push("Server UUID advertised inconsistent IP or TCP port");
-    }
-    if (record.ipAddress !== input.ipAddress || record.tcpPort !== input.tcpPort) {
-      record.conflictWarnings = [...new Set([
-        ...record.conflictWarnings,
-        "New advertisement differs from the approved/current server endpoint"
-      ])];
-    } else {
-      record.ipAddress = input.ipAddress;
-      record.tcpPort = input.tcpPort;
+      record.conflictWarnings.push("New advertisement differs from the approved/current server endpoint");
     }
     if (input.senderAddress && input.senderAddress !== input.ipAddress) {
-      record.conflictWarnings = [...new Set([
-        ...record.conflictWarnings,
-        "Hello sender address differs from advertised endpoint"
-      ])];
+      record.conflictWarnings.push("Hello sender address differs from advertised endpoint");
     }
+    record.conflictWarnings = [...new Set(record.conflictWarnings)];
+    if (conflictingEndpoint || (input.senderAddress && input.senderAddress !== input.ipAddress)) {
+      return record;
+    }
+
+    record.lastSeen = now;
+    record.hostname = input.hostname;
+    record.ipAddress = input.ipAddress;
+    record.tcpPort = input.tcpPort;
+    record.applicationVersion = input.applicationVersion;
+    record.compatibilityStatus = input.applicationVersion === "1.5.2" ? "compatible" : "unknown";
+    if (input.sources !== undefined) {
+      record.sources.clear();
+      for (const source of input.sources) record.sources.set(source.uuid, source.objectName);
+    }
+    record.generatorAvailable = Boolean(input.generator && input.generator !== "disable");
+    if (record.connectionStatus === "disconnected") record.connectionStatus = "discovered";
     return record;
   }
 

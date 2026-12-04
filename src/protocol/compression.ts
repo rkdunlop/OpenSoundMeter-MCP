@@ -30,13 +30,13 @@ export function qtDecompress(
         const candidate = inflateSync(compressedPayload.subarray(0, end), {
           maxOutputLength: maxDecompressedBytes
         });
-        if (candidate.length === declared) {
+        if (candidate.length === declared || end === compressedPayload.length) {
           output = candidate;
           consumedLength = end;
           break;
         }
       } catch {
-        // Try the next possible stream boundary.
+        // Continue until the complete zlib stream boundary is found.
       }
     }
     if (output === null) {

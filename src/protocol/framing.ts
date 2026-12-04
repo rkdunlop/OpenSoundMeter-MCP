@@ -19,6 +19,9 @@ export class FrameAccumulator {
   private readonly maxPayloadBytes: number;
 
   constructor(maxPayloadBytes = 16 * 1024 * 1024) {
+    if (!Number.isSafeInteger(maxPayloadBytes) || maxPayloadBytes < 0) {
+      throw new RangeError("Maximum payload size must be a non-negative safe integer");
+    }
     this.maxPayloadBytes = maxPayloadBytes;
   }
 
@@ -38,9 +41,6 @@ export class FrameAccumulator {
       if (this.buffer.length < frameLength) break;
       frames.push(this.buffer.subarray(OUTER_HEADER_SIZE, frameLength));
       this.buffer = this.buffer.subarray(frameLength);
-    }
-    if (this.buffer.length > OUTER_HEADER_SIZE + this.maxPayloadBytes) {
-      throw new PayloadLimitError("Accumulated TCP data exceeds payload limit");
     }
     return frames;
   }

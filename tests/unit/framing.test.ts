@@ -20,6 +20,11 @@ describe("TCP framing", () => {
     expect(() => new FrameAccumulator().push(Buffer.from([-1, 255, 255, 255]))).toThrow(PayloadLimitError);
   });
 
+  it("rejects invalid payload limits", () => {
+    expect(() => new FrameAccumulator(-1)).toThrow(RangeError);
+    expect(() => new FrameAccumulator(1.5)).toThrow(RangeError);
+  });
+
   it("accepts one-byte header fragments and truncated payload waits", () => {
     const accumulator = new FrameAccumulator();
     const frame = encodeFrame(Buffer.from("data"));

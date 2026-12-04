@@ -35,4 +35,22 @@ describe("snapshot consistency", () => {
     });
     expect(changeResult.status).toBe("potentially_inconsistent");
   });
+
+  it("classifies server disconnection and failed final settings as incomplete", () => {
+    const disconnected = compareSnapshotSettings({
+      initialSettings: {},
+      finalSettings: null,
+      serverDisconnected: true
+    });
+    expect(disconnected.status).toBe("incomplete");
+    expect(disconnected.warnings).toContain("Server disconnected during acquisition");
+
+    const failedFinalSettings = compareSnapshotSettings({
+      initialSettings: {},
+      finalSettings: null,
+      finalSettingsError: new Error("endpoint is no longer available")
+    });
+    expect(failedFinalSettings.status).toBe("incomplete");
+    expect(failedFinalSettings.settingsComparison).toBe("error");
+  });
 });

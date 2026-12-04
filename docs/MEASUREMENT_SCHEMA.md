@@ -40,6 +40,8 @@ Level notifications retain the raw reported object. Weighting and Fast/Slow time
 The native `sourceData` response has no capture timestamp or sequence number. Local discovery, notification, request, and response timestamps are separate. The snapshot `captureTime` is always `null` and `captureTimeKnown` is `false`.
 
 Classifications include recent network activity, stale activity, unknown, invalid, stored measurement, and disconnected. These do not prove acoustic validity.
+Server expiration is driven by hello receipt time. A disconnected server's source records are retained
+internally but are not returned as currently available sources; a valid hello restores availability.
 
 ## Snapshot
 
@@ -50,4 +52,6 @@ are retrieved. Relevant settings include identity, active state, sample rate, FF
 window, delay, polarity, gain, offset, calibration metadata, estimated delay, and estimated delta.
 
 Consistency classifications are `no_relevant_settings_change_detected`, `potentially_inconsistent`, `unknown`,
-and `incomplete`. Matching initial/final settings do not prove atomicity or capture-time knowledge.
+and `incomplete`. Changed notifications for the measured source, source removal, server disconnection, and
+initial/final settings differences are included in classification. A matching settings comparison means only
+that no relevant settings difference was detected; it does not prove atomicity or capture-time knowledge.

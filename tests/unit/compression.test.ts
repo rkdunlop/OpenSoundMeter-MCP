@@ -11,6 +11,8 @@ describe("Qt compression", () => {
 
   it("supports an empty Qt payload", () => {
     expect(qtDecompress(Buffer.alloc(4)).length).toBe(0);
+    expect(() => qtDecompress(Buffer.from([0, 0, 0, 1]))).toThrow("Invalid empty Qt payload");
+    expect(qtCompress(Buffer.alloc(0)).readUInt32BE(0)).toBe(0);
   });
 
   it("rejects a size mismatch and oversized declarations", () => {
@@ -18,7 +20,7 @@ describe("Qt compression", () => {
     expect(() => qtDecompress(compressed, 2)).toThrow(CompressionError);
     const bad = Buffer.from(compressed);
     bad.writeUInt32BE(4, 0);
-    expect(() => qtDecompress(bad)).toThrow(CompressionError);
+    expect(() => qtDecompress(bad)).toThrow("Qt size mismatch");
   });
 
   it("rejects missing, truncated, invalid, and trailing payload data", () => {

@@ -68,6 +68,11 @@ Stop immediately if an unexpected packet, native error, setting change, audio co
 - [ ] Verify stale-server expiration behavior
 - [ ] Verify unexpected endpoint advertisement handling
 - [ ] Verify conflicting endpoint advertisement detection
+- [ ] Confirm the configured expiration threshold and automatic disconnected transition
+- [ ] Confirm server history is retained and disconnected sources are not reported as available
+- [ ] Verify source recovery after a valid hello resumes
+- [ ] Verify `added` notifications are provisional until reconciled by hello inventory
+- [ ] Verify source-change/removal notifications are associated with the correct server and source UUID
 
 Passive discovery may be used only after explicit approval. It must not create a TCP connection and must not
 change any OSM or audio setting.
@@ -89,6 +94,10 @@ change any OSM or audio setting.
 - [ ] Verify native response version
 - [ ] Verify native response is compact JSON after decompression
 - [ ] Verify payload lengths and resource limits
+- [ ] Confirm the native server closes the connection after its response
+- [ ] Confirm the client rejects a second frame or trailing data received before peer termination
+- [ ] Confirm waiting for peer termination remains bounded by the request timeout
+- [ ] Record that data arriving only after the client has closed the connection cannot be detected
 
 ## Native `requestChanged` Validation
 
@@ -200,6 +209,10 @@ In mock or live-disabled test contexts:
 - [ ] Reject unapproved TCP port
 - [ ] Verify snapshot storage does not invoke native `store`
 - [ ] Verify public client cannot bypass read-only enforcement
+- [ ] Exercise endpoint allowlist cases for approved/unapproved IP and TCP-port combinations
+- [ ] Verify added notifications do not automatically contact a new endpoint
+- [ ] Verify conflicting-origin notifications cannot redirect an approved endpoint
+- [ ] Exercise fragmented responses, multiple frames, partial trailing headers/payloads, and normal peer termination
 
 ## Failure and Shutdown Checks
 
@@ -251,3 +264,7 @@ Live validation is complete only after:
 - [ ] Snapshot consistency status is recorded
 - [ ] No live setting or generator state changed
 - [ ] Independent shutdown was available and verified
+
+The checklist is not authorization. Live validation remains unperformed and requires separate written approval
+for the exact host, port, interface, and equipment context. Malformed, oversized, fragmentation, and
+failure-injection cases remain restricted to isolated mock/loopback tests.
