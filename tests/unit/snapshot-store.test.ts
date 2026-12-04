@@ -1,0 +1,38 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { describe, expect, it } from "vitest";
+import { SnapshotStore } from "../../src/storage/snapshot-store.js";
+import type { MeasurementSnapshot } from "../../src/measurement/snapshot.js";
+
+describe("snapshot storage", () => {
+  it("prevents path traversal and overwrite", async () => {
+    const directory = await mkdtemp(path.join(os.tmpdir(), "osm-snapshot-"));
+    try {
+      const store = new SnapshotStore(directory);
+      const snapshot = {
+        snapshotSchemaVersion: "1",
+        snapshotId: "abc-123",
+        serverIdentity: { uuid: "server", hostname: "host", ipAddress: "127.0.0.1", tcpPort: 49007, applicationVersion: "1.5.2" },
+        sourceIdentity: { uuid: "source", objectName: "Measurement" },
+        rawSourceSettings: {}, normalizedSourceSettings: {},
+        rawFrequencyDomain: [], normalizedFrequencyDomain: [],
+        rawTimeDomain: [], normalizedTimeDomain: [], levels: null,
+        acquisition: { serverHelloTime: null, settingsRequestStart: null, settingsResponseReceipt: null,
+          measurementRequestStart: null, measurementResponseReceipt: null, snapshotCompletion: new Date().toISOString(),
+          retrievalTimeSpanMs: null,
+          initialSettingsTimestamp: null, finalSettingsTimestamp: null,
+          totalAcquisitionDurationMs: null, settingsComparisonResult: "missing",
+          observedSourceChanges: [] },
+        freshnessClassification: "unknown", captureTime: null, captureTimeKnown: false,
+        calibrationStatus: "unknown", validationWarnings: [], snapshotConsistencyStatus: "unknown",
+        clientSoftwareVersion: "0.2.0"
+      } satisfies MeasurementSnapshot;
+      await store.save(snapshot);
+      await expect(store.save(snapshot)).rejects.toThrow();
+      await expect(store.save({ ...snapshot, snapshotId: "../escape" })).rejects.toThrow();
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
+});
