@@ -23,6 +23,7 @@ export interface OsmClientOptions {
   discovery?: Pick<UdpDiscovery, "onNotification" | "start" | "stop">;
   tcpClient?: TcpClient;
   now?: () => Date;
+  tcpOnly?: boolean;
 }
 
 export interface MeasurementSnapshotOptions {
@@ -52,9 +53,13 @@ export class OsmClient {
     if (!Number.isFinite(this.serverExpirationMs) || this.serverExpirationMs <= 0) {
       throw new RangeError("Server expiration threshold must be a positive finite duration");
     }
-    this.discovery = options.discovery ?? new UdpDiscovery({
-      port: options.udpPort, interfaceAddress: options.udpInterfaceAddress, now: options.now
-    });
+    this.discovery = options.discovery ?? (
+      options.tcpOnly
+        ? { onNotification: () => () => undefined, start: async () => undefined, stop: async () => undefined }
+        : new UdpDiscovery({
+            port: options.udpPort, interfaceAddress: options.udpInterfaceAddress, now: options.now
+          })
+    );
     for (const endpoint of options.approvedEndpoints ?? []) {
       this.approved.set(`${endpoint.ip}:${endpoint.tcpPort}`, endpoint);
     }

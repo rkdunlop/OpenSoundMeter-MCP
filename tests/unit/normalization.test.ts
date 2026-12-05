@@ -31,4 +31,11 @@ describe("measurement normalization", () => {
     expect(normalizeFrequencyData([null, [NaN, Infinity, -1, null, null]])[0]?.validity).toBe("invalid");
     expect(normalizeImpulseData([null, [NaN, Infinity]])[1]?.validity).toBe("invalid");
   });
+
+  it("rejects native Measurement row-count overflow", () => {
+    expect(() => normalizeFrequencyData(Array(32_769).fill([100, 1, 1, 0, 1])))
+      .toThrow("Frequency row count");
+    expect(() => normalizeImpulseData(Array(65_537).fill([0, 1])))
+      .toThrow("Impulse row count");
+  });
 });

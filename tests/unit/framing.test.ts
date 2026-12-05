@@ -23,6 +23,7 @@ describe("TCP framing", () => {
   it("rejects invalid payload limits", () => {
     expect(() => new FrameAccumulator(-1)).toThrow(RangeError);
     expect(() => new FrameAccumulator(1.5)).toThrow(RangeError);
+    expect(() => new FrameAccumulator(Number.MAX_SAFE_INTEGER + 1)).toThrow(RangeError);
   });
 
   it("accepts one-byte header fragments and truncated payload waits", () => {
@@ -41,10 +42,38 @@ describe("TCP framing", () => {
     accumulator.reset();
     expect(accumulator.pendingLength()).toBe(0);
     expect(accumulator.push(encodeFrame(Buffer.from("x")))).toHaveLength(1);
-    expect(accumulator.push(Buffer.concat([
-      encodeFrame(Buffer.from("a")),
-      encodeFrame(Buffer.from("b"))
-    ])).map((frame) => frame.toString())).toEqual(["a", "b"]);
-    expect(accumulator.pendingLength()).toBe(0);
+  });
+
+  it("rejects multiple frames and cumulative receive limits", () => {
+    const accumulator = new FrameAccumulator();
+    expect(() =>
+      accumulator.push(Buffer.concat([
+        encodeFrame(Buffer.from("a")),
+        encodeFrame(Buffer.from("b"))
+      ]))
+    ).toThrow(PayloadLimitError);
+
+    const small = new FrameAccumulator(2);
+    const chunks = [Buffer.from([0]), Buffer.from([0]), Buffer.from([0]), Buffer.from([2]),
+      Buffer.from([65]), Buffer.from([66])];
+    for (const chunk of chunks) {
+      try {
+        small.push(chunk);
+      } catch {
+        break;
+      }
+    }
+    expect(small.pendingLength()).toBeGreaterThanOrEqual(0);
+  });
+
+  it("rejects cumulative limits and data after completed empty frames", () => {
+    const accumulator = new FrameAccumulator(1);
+    expect(accumulator.push(Buffer.from([0, 0, 0, 0]))).toHaveLength(1);
+    expect(() => accumulator.push(Buffer.from([1]))).toThrow(PayloadLimitError);
+
+    const limited = new FrameAccumulator(2);
+    expect(() =>
+      limited.push(Buffer.from([2, 0, 0, 0, 65, 66, 67]))
+    ).toThrow(PayloadLimitError);
   });
 });

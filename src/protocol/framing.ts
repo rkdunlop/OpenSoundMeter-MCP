@@ -15,8 +15,14 @@ export function encodeFrame(payload: Buffer | Uint8Array): Buffer {
 }
 
 export class FrameAccumulator {
-  private buffer = Buffer.alloc(0);
+  private header = Buffer.alloc(OUTER_HEADER_SIZE);
+  private headerLength = 0;
+  private payload: Buffer | null = null;
+  private payloadLength = 0;
+  private declaredPayloadLength: number | null = null;
+  private complete = false;
   private readonly maxPayloadBytes: number;
+  private receivedBytes = 0;
 
   constructor(maxPayloadBytes = 16 * 1024 * 1024) {
     if (!Number.isSafeInteger(maxPayloadBytes) || maxPayloadBytes < 0) {
@@ -26,30 +32,83 @@ export class FrameAccumulator {
   }
 
   push(chunk: Buffer): Buffer[] {
-    this.buffer = Buffer.concat([this.buffer, chunk]);
-    const frames: Buffer[] = [];
-
-    while (this.buffer.length >= OUTER_HEADER_SIZE) {
-      const declared = this.buffer.readInt32LE(0);
-      if (declared < 0) {
-        throw new PayloadLimitError(`Negative payload length: ${declared}`);
-      }
-      if (declared > this.maxPayloadBytes) {
-        throw new PayloadLimitError(`Payload length ${declared} exceeds limit ${this.maxPayloadBytes}`);
-      }
-      const frameLength = OUTER_HEADER_SIZE + declared;
-      if (this.buffer.length < frameLength) break;
-      frames.push(this.buffer.subarray(OUTER_HEADER_SIZE, frameLength));
-      this.buffer = this.buffer.subarray(frameLength);
+    if (chunk.length === 0) return [];
+    if (this.complete) {
+      throw new PayloadLimitError("Unexpected trailing bytes after TCP response");
     }
-    return frames;
+    let offset = 0;
+
+    while (offset < chunk.length) {
+      if (this.receivedBytes + (chunk.length - offset) > OUTER_HEADER_SIZE + this.maxPayloadBytes) {
+        throw new PayloadLimitError(
+          `Cumulative received bytes exceed limit ${OUTER_HEADER_SIZE + this.maxPayloadBytes}`
+        );
+      }
+
+      if (this.headerLength < OUTER_HEADER_SIZE) {
+        const needed = OUTER_HEADER_SIZE - this.headerLength;
+        const copied = Math.min(needed, chunk.length - offset);
+        chunk.copy(this.header, this.headerLength, offset, offset + copied);
+        this.headerLength += copied;
+        this.receivedBytes += copied;
+        offset += copied;
+        if (this.headerLength < OUTER_HEADER_SIZE) break;
+
+        const declared = this.header.readInt32LE(0);
+        if (declared < 0) {
+          throw new PayloadLimitError(`Negative payload length: ${declared}`);
+        }
+        if (declared > this.maxPayloadBytes) {
+          throw new PayloadLimitError(`Payload length ${declared} exceeds limit ${this.maxPayloadBytes}`);
+        }
+        this.declaredPayloadLength = declared;
+        this.payload = Buffer.allocUnsafe(declared);
+        if (declared === 0) {
+          this.complete = true;
+          if (offset !== chunk.length) {
+            throw new PayloadLimitError("Unexpected trailing bytes after TCP response");
+          }
+          return [Buffer.alloc(0)];
+        }
+      }
+
+      if (this.payload !== null && this.declaredPayloadLength !== null) {
+        const needed = this.declaredPayloadLength - this.payloadLength;
+        const copied = Math.min(needed, chunk.length - offset);
+        if (copied > 0) {
+          chunk.copy(this.payload, this.payloadLength, offset, offset + copied);
+          this.payloadLength += copied;
+          this.receivedBytes += copied;
+          offset += copied;
+        }
+        if (this.payloadLength === this.declaredPayloadLength) {
+          this.complete = true;
+          if (offset !== chunk.length) {
+            throw new PayloadLimitError("Unexpected trailing bytes after TCP response");
+          }
+          return [this.payload];
+        }
+      }
+      break;
+    }
+    return [];
   }
 
   reset(): void {
-    this.buffer = Buffer.alloc(0);
+    this.header.fill(0);
+    this.headerLength = 0;
+    this.payload = null;
+    this.payloadLength = 0;
+    this.declaredPayloadLength = null;
+    this.complete = false;
+    this.receivedBytes = 0;
   }
 
   pendingLength(): number {
-    return this.buffer.length;
+    return this.complete
+      ? 0
+      : this.headerLength > 0
+        ? OUTER_HEADER_SIZE - this.headerLength + this.payloadLength
+        : 0;
   }
 }

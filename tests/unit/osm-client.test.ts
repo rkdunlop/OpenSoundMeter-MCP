@@ -3,6 +3,19 @@ import { OsmClient } from "../../src/client/osm-client.js";
 import { TcpClient } from "../../src/transport/tcp-client.js";
 
 describe("public OSM client", () => {
+  it("does not start UDP discovery in TCP-only mode", async () => {
+    const start = vi.fn();
+    const stop = vi.fn();
+    const discovery = {
+      onNotification: vi.fn(() => vi.fn()),
+      start,
+      stop
+    };
+    const client = new OsmClient({ tcpOnly: true, discovery });
+    await client.stopDiscovery();
+    expect(start).not.toHaveBeenCalled();
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
   it("requires live mode and an approved endpoint", async () => {
     const client = new OsmClient();
     client.servers.upsert({

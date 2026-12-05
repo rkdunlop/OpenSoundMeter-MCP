@@ -3,6 +3,7 @@ import type { Socket } from "node:net";
 import { encodeFrame, FrameAccumulator } from "../protocol/framing.js";
 import { qtDecompress } from "../protocol/compression.js";
 import { assertReadOnlyMessage, type ReadOnlyMessage } from "../protocol/messages.js";
+import { RESOURCE_POLICY } from "../protocol/resource-policy.js";
 
 export interface TcpClientOptions {
   connectionTimeoutMs?: number;
@@ -12,6 +13,8 @@ export interface TcpClientOptions {
   approvedEndpoint?: { ip: string; tcpPort: number };
   approvedEndpoints?: Array<{ ip: string; tcpPort: number }>;
   socketFactory?: (ip: string, tcpPort: number) => Socket;
+  fixtureRecorder?: { record(responseFrame: Buffer): void | Promise<void> };
+  maxConcurrentRequests?: number;
 }
 
 export class EndpointNotApprovedError extends Error {
@@ -22,6 +25,7 @@ export class EndpointNotApprovedError extends Error {
 }
 
 export class TcpClient {
+  private inFlight = 0;
   constructor(private readonly options: TcpClientOptions = {}) {}
 
   async request(
@@ -32,17 +36,35 @@ export class TcpClient {
     signal?: AbortSignal
   ): Promise<unknown> {
     assertReadOnlyMessage(message);
+    const json = Buffer.from(JSON.stringify(payload), "utf8");
+    const maxConcurrent = this.options.maxConcurrentRequests ?? RESOURCE_POLICY.concurrentRequests;
+    if (this.inFlight >= maxConcurrent) {
+      throw new Error(`Concurrent TCP request limit exceeded: ${maxConcurrent}`);
+    }
+    this.inFlight += 1;
+    let released = false;
+    const release = () => {
+      if (!released) {
+        released = true;
+        this.inFlight -= 1;
+      }
+    };
     const approvedEndpoints = this.options.approvedEndpoints ?? (
       this.options.approvedEndpoint ? [this.options.approvedEndpoint] : []
     );
     if (!approvedEndpoints.some((approved) => approved.ip === ip && approved.tcpPort === tcpPort)) {
+      release();
       throw new EndpointNotApprovedError(ip, tcpPort);
     }
 
-    const json = Buffer.from(JSON.stringify(payload), "utf8");
     const connectionTimeout = this.options.connectionTimeoutMs ?? 10_000;
     const requestTimeout = this.options.requestTimeoutMs ?? 10_000;
-    const accumulator = new FrameAccumulator(this.options.maxCompressedPayloadBytes ?? 16 * 1024 * 1024);
+    const policy = message === "requestChanged"
+      ? RESOURCE_POLICY.requestChanged
+      : RESOURCE_POLICY.requestData;
+    const maxCompressed = this.options.maxCompressedPayloadBytes ?? policy.compressedPayloadBytes;
+    const maxDecompressed = this.options.maxDecompressedPayloadBytes ?? policy.decompressedPayloadBytes;
+    const accumulator = new FrameAccumulator(maxCompressed);
 
     return await new Promise<unknown>((resolve, reject) => {
       const socket = this.options.socketFactory
@@ -57,6 +79,7 @@ export class TcpClient {
         clearTimeout(timeout);
         signal?.removeEventListener("abort", cancel);
         socket.destroy();
+        release();
         callback();
       }
       const timeout = setTimeout(() => finish(() => reject(new Error("TCP request timeout"))), requestTimeout);
@@ -83,7 +106,7 @@ export class TcpClient {
       socket.on("data", (chunk) => {
         try {
           if (hasResponse) throw new Error("Unexpected trailing bytes after TCP response");
-          const frames = accumulator.push(Buffer.from(chunk));
+          const frames = accumulator.push(chunk);
           if (frames.length > 1 || (frames.length > 0 && accumulator.pendingLength() > 0)) {
             throw new Error("Unexpected trailing bytes after TCP response");
           }
@@ -94,7 +117,13 @@ export class TcpClient {
             hasResponse = true;
             return;
           }
-          const plain = qtDecompress(frame, this.options.maxDecompressedPayloadBytes ?? 16 * 1024 * 1024);
+          if (this.options.fixtureRecorder) {
+            const recording = this.options.fixtureRecorder.record(frame);
+            if (recording instanceof Promise) {
+              throw new Error("Fixture recording must complete synchronously in the socket data handler");
+            }
+          }
+          const plain = qtDecompress(frame, maxDecompressed, maxCompressed);
           if (plain.length === 0) {
             response = null;
             hasResponse = true;

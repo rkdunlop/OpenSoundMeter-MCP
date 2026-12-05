@@ -1,4 +1,4 @@
-import { inflateSync, deflateSync } from "node:zlib";
+import { inflateSync, deflateSync, type ZlibOptions } from "node:zlib";
 
 export class CompressionError extends Error {
   constructor(message: string) {
@@ -9,10 +9,20 @@ export class CompressionError extends Error {
 
 export function qtDecompress(
   compressed: Uint8Array,
-  maxDecompressedBytes = 16 * 1024 * 1024
+  maxDecompressedBytes = 16 * 1024 * 1024,
+  maxCompressedBytes = 16 * 1024 * 1024
 ): Buffer {
+  if (!Number.isSafeInteger(maxCompressedBytes) || maxCompressedBytes < 0) {
+    throw new CompressionError("Maximum compressed size must be a non-negative safe integer");
+  }
+  if (!Number.isSafeInteger(maxDecompressedBytes) || maxDecompressedBytes < 0) {
+    throw new CompressionError("Maximum decompressed size must be a non-negative safe integer");
+  }
+  if (compressed.length > maxCompressedBytes) {
+    throw new CompressionError(`Qt compressed size ${compressed.length} exceeds limit ${maxCompressedBytes}`);
+  }
   if (compressed.length < 4) throw new CompressionError("Missing Qt uncompressed-size prefix");
-  const bytes = Buffer.from(compressed);
+  const bytes = Buffer.isBuffer(compressed) ? compressed : Buffer.from(compressed);
   const declared = bytes.readUInt32BE(0);
   if (declared > maxDecompressedBytes) {
     throw new CompressionError(`Qt decompressed size ${declared} exceeds limit ${maxDecompressedBytes}`);
@@ -23,28 +33,11 @@ export function qtDecompress(
   }
   try {
     const compressedPayload = bytes.subarray(4);
-    let output: Buffer | null = null;
-    let consumedLength = -1;
-    for (let end = 0; end <= compressedPayload.length; end++) {
-      try {
-        const candidate = inflateSync(compressedPayload.subarray(0, end), {
-          maxOutputLength: maxDecompressedBytes
-        });
-        if (candidate.length === declared || end === compressedPayload.length) {
-          output = candidate;
-          consumedLength = end;
-          break;
-        }
-      } catch {
-        // Continue until the complete zlib stream boundary is found.
-      }
-    }
-    if (output === null) {
-      throw new CompressionError("Invalid zlib payload");
-    }
-    if (consumedLength !== compressedPayload.length) {
-      throw new CompressionError("Unexpected trailing compressed data");
-    }
+    const options = {
+      maxOutputLength: maxDecompressedBytes,
+      rejectGarbageAfterEnd: true
+    } as ZlibOptions & { rejectGarbageAfterEnd: boolean };
+    const output = inflateSync(compressedPayload, options);
     if (output.length !== declared) {
       throw new CompressionError(`Qt size mismatch: expected ${declared}, received ${output.length}`);
     }

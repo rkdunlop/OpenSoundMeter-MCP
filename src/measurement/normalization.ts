@@ -1,3 +1,5 @@
+import { RESOURCE_POLICY } from "../protocol/resource-policy.js";
+
 export type Validity = "valid" | "invalid" | "unknown";
 
 export interface FrequencyBin {
@@ -38,6 +40,11 @@ export function radiansToDegrees(value: number): number {
 
 export function normalizeFrequencyData(rows: unknown[] | undefined): FrequencyBin[] {
   if (!Array.isArray(rows)) return [];
+  if (rows.length > RESOURCE_POLICY.measurement.frequencyRows) {
+    throw new RangeError(
+      `Frequency row count ${rows.length} exceeds limit ${RESOURCE_POLICY.measurement.frequencyRows}`
+    );
+  }
   const bins: FrequencyBin[] = [];
   let previousFrequency: number | null = null;
   for (let index = 0; index < rows.length; index++) {
@@ -77,6 +84,11 @@ export function normalizeFrequencyData(rows: unknown[] | undefined): FrequencyBi
 
 export function normalizeImpulseData(rows: unknown[] | undefined): ImpulseSample[] {
   if (!Array.isArray(rows)) return [];
+  if (rows.length > RESOURCE_POLICY.measurement.impulseRows) {
+    throw new RangeError(
+      `Impulse row count ${rows.length} exceeds limit ${RESOURCE_POLICY.measurement.impulseRows}`
+    );
+  }
   return rows.map((row, index) => {
     if (!Array.isArray(row)) {
       return { index, raw: [], timeMs: null, rawAmplitude: null, validity: "invalid",

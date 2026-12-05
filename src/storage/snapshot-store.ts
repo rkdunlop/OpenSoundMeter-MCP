@@ -1,6 +1,7 @@
-import { mkdir, open, readFile } from "node:fs/promises";
+import { mkdir, open, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import type { MeasurementSnapshot } from "../measurement/snapshot.js";
+import { RESOURCE_POLICY } from "../protocol/resource-policy.js";
 
 export class SnapshotStore {
   constructor(private readonly directory: string) {}
@@ -14,12 +15,18 @@ export class SnapshotStore {
   }
 
   async save(snapshot: MeasurementSnapshot): Promise<string> {
+    const serialized = JSON.stringify(snapshot, null, 2);
+    if (Buffer.byteLength(serialized, "utf8") > RESOURCE_POLICY.snapshotBytes) {
+      throw new Error(
+        `Serialized snapshot exceeds limit ${RESOURCE_POLICY.snapshotBytes}`
+      );
+    }
     await mkdir(this.directory, { recursive: true });
     const target = this.safePath(snapshot.snapshotId);
     let handle;
     try {
       handle = await open(target, "wx");
-      await handle.writeFile(JSON.stringify(snapshot, null, 2), "utf8");
+      await handle.writeFile(serialized, "utf8");
       await handle.sync();
       return target;
     } finally {
@@ -28,7 +35,12 @@ export class SnapshotStore {
   }
 
   async load(snapshotId: string): Promise<MeasurementSnapshot> {
-    const text = await readFile(this.safePath(snapshotId), "utf8");
+    const target = this.safePath(snapshotId);
+    const info = await stat(target);
+    if (info.size > RESOURCE_POLICY.snapshotBytes) {
+      throw new Error(`Serialized snapshot exceeds limit ${RESOURCE_POLICY.snapshotBytes}`);
+    }
+    const text = await readFile(target, "utf8");
     return JSON.parse(text) as MeasurementSnapshot;
   }
 }

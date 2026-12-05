@@ -42,4 +42,11 @@ describe("Qt compression", () => {
     expect(() => qtDecompress(zero)).toThrow(CompressionError);
     expect(() => qtDecompress(qtCompress(Buffer.from("ok")), 1)).toThrow(CompressionError);
   });
+
+  it("bounds compressed input and resource parameters", () => {
+    const compressed = qtCompress(Buffer.from("abc"));
+    expect(() => qtDecompress(compressed, 100, 2)).toThrow("compressed size");
+    expect(() => qtDecompress(compressed, -1)).toThrow("Maximum decompressed");
+    expect(() => qtDecompress(compressed, 100, -1)).toThrow("Maximum compressed");
+  });
 });

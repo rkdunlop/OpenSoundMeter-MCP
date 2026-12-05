@@ -116,3 +116,15 @@ The pinned v1.5.2 TCP server closes its connection after a response. The client 
 waits for normal peer termination, bounded by the request timeout, to detect trailing frames. Data arriving
 only after the client has completed and closed the connection cannot be detected. Snapshot settings matches
 and network notifications do not establish atomicity or measurement capture time.
+
+## Phase 3A.2 resource safety
+
+The recovery implementation replaces repeated zlib-prefix inflation with one bounded `inflateSync` pass and
+uses Node 26 zlib stream semantics to reject trailing and malformed payloads. Frame reads use a four-byte header
+followed by a preallocated payload buffer and cumulative byte limits. Request-specific policies are 1 MiB for
+`requestChanged` and 10 MiB for `requestData`, with native Measurement row bounds of 32,768 frequency rows and
+65,536 impulse rows.
+
+Snapshot JSON and fixture storage are separately bounded. Live validation remains disabled for normal operation.
+Independent Windows Job Object supervision is not yet established; the supervisor fails closed rather than
+authorizing live requests. No live OSM, UDP discovery, or audio equipment operation is performed by these tests.
