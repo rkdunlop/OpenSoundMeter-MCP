@@ -1,4 +1,5 @@
 export const RESOURCE_POLICY = {
+  outboundRequestBytes: 64 * 1024,
   requestChanged: {
     compressedPayloadBytes: 1024 * 1024,
     decompressedPayloadBytes: 1024 * 1024

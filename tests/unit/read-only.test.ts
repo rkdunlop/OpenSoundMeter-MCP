@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assertReadOnlyMessage, createReadOnlyRequest, ReadOnlyViolationError } from "../../src/protocol/messages.js";
+import { assertReadOnlyMessage, createReadOnlyRequest, serializeReadOnlyRequest, ReadOnlyViolationError } from "../../src/protocol/messages.js";
 
 describe("read-only enforcement", () => {
   it("allows only requestChanged and requestData", () => {
@@ -21,5 +21,14 @@ describe("read-only enforcement", () => {
       uuid: "source",
       objectName: "Measurement"
     });
+  });
+
+  it("bounds serialized outbound request fields", () => {
+    const request = createReadOnlyRequest("1.5.2", "requestData", "source", "Measurement");
+    expect(serializeReadOnlyRequest(request).length).toBeLessThan(1024);
+    expect(() => serializeReadOnlyRequest({
+      ...request,
+      uuid: "x".repeat(4096)
+    })).toThrow(ReadOnlyViolationError);
   });
 });

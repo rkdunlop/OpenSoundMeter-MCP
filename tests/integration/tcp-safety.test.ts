@@ -24,6 +24,21 @@ function validResponseFrame(uuid = "requested"): Buffer {
 }
 
 describe("TCP safety", () => {
+  it("rejects concurrent in-flight requests and releases the slot after cleanup", async () => {
+    const socket = new FakeSocket();
+    const client = new TcpClient({
+      approvedEndpoints: [{ ip: "127.0.0.1", tcpPort: 49007 }],
+      socketFactory: () => socket as unknown as Socket
+    });
+    const first = client.request("127.0.0.1", 49007, "requestData", { uuid: "first" });
+    await expect(client.request("127.0.0.1", 49007, "requestData", { uuid: "second" }))
+      .rejects.toThrow("Concurrent TCP request limit exceeded");
+    socket.emit("connect");
+    socket.emit("data", validResponseFrame("first"));
+    socket.emit("end");
+    await expect(first).resolves.toMatchObject({ uuid: "first" });
+  });
+
   it("never creates a socket for a prohibited or unapproved request", async () => {
     const factory = vi.fn();
     const client = new TcpClient({ approvedEndpoints: [{ ip: "127.0.0.1", tcpPort: 49007 }], socketFactory: factory });

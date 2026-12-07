@@ -2,7 +2,7 @@ import net from "node:net";
 import type { Socket } from "node:net";
 import { encodeFrame, FrameAccumulator } from "../protocol/framing.js";
 import { qtDecompress } from "../protocol/compression.js";
-import { assertReadOnlyMessage, type ReadOnlyMessage } from "../protocol/messages.js";
+import { assertReadOnlyMessage, serializeOutboundPayload, type ReadOnlyMessage } from "../protocol/messages.js";
 import { RESOURCE_POLICY } from "../protocol/resource-policy.js";
 
 export interface TcpClientOptions {
@@ -36,7 +36,7 @@ export class TcpClient {
     signal?: AbortSignal
   ): Promise<unknown> {
     assertReadOnlyMessage(message);
-    const json = Buffer.from(JSON.stringify(payload), "utf8");
+    const json = serializeOutboundPayload(payload);
     const maxConcurrent = this.options.maxConcurrentRequests ?? RESOURCE_POLICY.concurrentRequests;
     if (this.inFlight >= maxConcurrent) {
       throw new Error(`Concurrent TCP request limit exceeded: ${maxConcurrent}`);

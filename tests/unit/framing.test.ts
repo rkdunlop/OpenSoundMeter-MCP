@@ -26,6 +26,12 @@ describe("TCP framing", () => {
     expect(() => new FrameAccumulator(Number.MAX_SAFE_INTEGER + 1)).toThrow(RangeError);
   });
 
+  it("rejects encoding oversized and invalid signed frame lengths", () => {
+    expect(() => encodeFrame(Buffer.alloc(101), 100)).toThrow(PayloadLimitError);
+    expect(() => encodeFrame(Buffer.alloc(1), -1)).toThrow(PayloadLimitError);
+    expect(() => encodeFrame(Buffer.alloc(1), 1.5)).toThrow(PayloadLimitError);
+  });
+
   it("accepts one-byte header fragments and truncated payload waits", () => {
     const accumulator = new FrameAccumulator();
     const frame = encodeFrame(Buffer.from("data"));

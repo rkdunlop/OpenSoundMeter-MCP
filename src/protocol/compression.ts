@@ -1,4 +1,5 @@
 import { inflateSync, deflateSync, type ZlibOptions } from "node:zlib";
+import { RESOURCE_POLICY } from "./resource-policy.js";
 
 export class CompressionError extends Error {
   constructor(message: string) {
@@ -9,8 +10,8 @@ export class CompressionError extends Error {
 
 export function qtDecompress(
   compressed: Uint8Array,
-  maxDecompressedBytes = 16 * 1024 * 1024,
-  maxCompressedBytes = 16 * 1024 * 1024
+  maxDecompressedBytes: number,
+  maxCompressedBytes: number
 ): Buffer {
   if (!Number.isSafeInteger(maxCompressedBytes) || maxCompressedBytes < 0) {
     throw new CompressionError("Maximum compressed size must be a non-negative safe integer");
@@ -48,10 +49,26 @@ export function qtDecompress(
   }
 }
 
-export function qtCompress(uncompressed: Uint8Array): Buffer {
+export function qtCompress(
+  uncompressed: Uint8Array,
+  maxCompressedBytes = RESOURCE_POLICY.requestData.compressedPayloadBytes,
+  maxDecompressedBytes = RESOURCE_POLICY.requestData.decompressedPayloadBytes
+): Buffer {
+  if (!Number.isSafeInteger(maxCompressedBytes) || maxCompressedBytes < 0 ||
+      !Number.isSafeInteger(maxDecompressedBytes) || maxDecompressedBytes < 0) {
+    throw new CompressionError("Qt compression limits must be non-negative safe integers");
+  }
   const input = Buffer.from(uncompressed);
+  if (input.length > maxDecompressedBytes) {
+    throw new CompressionError(`Qt decompressed size ${input.length} exceeds limit ${maxDecompressedBytes}`);
+  }
   const prefix = Buffer.alloc(4);
+  if (input.length > 0xffffffff) throw new CompressionError("Qt decompressed size exceeds unsigned 32-bit length");
   prefix.writeUInt32BE(input.length, 0);
   if (input.length === 0) return prefix;
-  return Buffer.concat([prefix, deflateSync(input)]);
+  const compressed = deflateSync(input);
+  if (compressed.length > maxCompressedBytes) {
+    throw new CompressionError(`Qt compressed size ${compressed.length} exceeds limit ${maxCompressedBytes}`);
+  }
+  return Buffer.concat([prefix, compressed]);
 }

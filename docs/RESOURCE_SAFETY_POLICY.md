@@ -6,6 +6,7 @@
 | `requestChanged` decompressed payload | 1 MiB |
 | `requestData` compressed payload | 10 MiB |
 | `requestData` decompressed payload | 10 MiB |
+| Serialized outbound request | 64 KiB |
 | Native Measurement frequency rows | 32,768 |
 | Native Measurement impulse rows | 65,536 |
 | Aggregate fixture storage | 16 MiB |

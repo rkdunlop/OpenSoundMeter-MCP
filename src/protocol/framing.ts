@@ -7,8 +7,14 @@ export class PayloadLimitError extends Error {
   }
 }
 
-export function encodeFrame(payload: Buffer | Uint8Array): Buffer {
+export function encodeFrame(payload: Buffer | Uint8Array, maxPayloadBytes = 10 * 1024 * 1024): Buffer {
+  if (!Number.isSafeInteger(maxPayloadBytes) || maxPayloadBytes < 0 || maxPayloadBytes > 0x7ffffffF) {
+    throw new PayloadLimitError("Maximum frame payload size must be a non-negative signed 32-bit integer");
+  }
   const bytes = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
+  if (!Number.isSafeInteger(bytes.length) || bytes.length > maxPayloadBytes) {
+    throw new PayloadLimitError(`Frame payload length ${bytes.length} exceeds limit ${maxPayloadBytes}`);
+  }
   const header = Buffer.alloc(4);
   header.writeInt32LE(bytes.length, 0);
   return Buffer.concat([header, bytes]);
